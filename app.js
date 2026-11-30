@@ -1505,7 +1505,13 @@ function renderWeekView(targetDates, todayStr, visiblePlants, labelScope) {
             <span>huevos</span>
           </div>
         </button>
-        <div class="day-detail hidden">${plantDetails}</div>
+        <div class="day-detail hidden">
+          ${plantDetails}
+          <div class="day-detail-actions">
+            <button type="button" class="btn-m btn-m-outline btn-day-export" data-export-csv="${f}">&#128196; Plano (.csv)</button>
+            <button type="button" class="btn-m btn-m-green btn-day-export" data-export-xlsx="${f}">&#128202; Excel (.xlsx)</button>
+          </div>
+        </div>
       </div>
     `;
   }).join('');
@@ -1565,9 +1571,19 @@ function initChart() {
 // =============================================================================
 // EXPORTACIONES (HOY Y DISPONIBLES -> PLANO CSV Y EXCEL XLSX)
 // =============================================================================
-function getRowsForExport(onlyToday) {
+function resolveExportScope(scope) {
   const todayStr = getLocalDateStr();
-  const dates = onlyToday ? [todayStr] : getTarget8Dates(todayStr);
+  if (scope === true) {
+    return { dates: [todayStr], prefix: `Hoy_${State.selectedPlant}_${todayStr}` };
+  }
+  if (typeof scope === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(scope)) {
+    return { dates: [scope], prefix: `Dia_${State.selectedPlant}_${scope}` };
+  }
+  return { dates: getTarget8Dates(todayStr), prefix: `7Dias_${State.selectedPlant}_${todayStr}` };
+}
+
+function getRowsForExport(scope) {
+  const { dates } = resolveExportScope(scope);
   const visiblePlants = getVisiblePlants();
   const entries = [];
 
@@ -1582,8 +1598,8 @@ function getRowsForExport(onlyToday) {
   return entries.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.planta.localeCompare(b.planta));
 }
 
-function exportPlainCsv(onlyToday) {
-  const entries = getRowsForExport(onlyToday);
+function exportPlainCsv(scope) {
+  const entries = getRowsForExport(scope);
   if (entries.length === 0) {
     showToast('No hay datos para exportar.', 'error');
     return;
@@ -1610,17 +1626,15 @@ function exportPlainCsv(onlyToday) {
     lines.push(['CAUCA', fecha, 'TOTAL', 'TOTAL_CAUCA', 'TOTAL SECCIONAL CAUCA', totalCauca].join(sep));
   }
 
-  const todayStr = getLocalDateStr();
-  const filename = onlyToday
-    ? `KIKES_CAUCA_Hoy_${State.selectedPlant}_${todayStr}.csv`
-    : `KIKES_CAUCA_7Dias_${State.selectedPlant}_${todayStr}.csv`;
+  const { prefix } = resolveExportScope(scope);
+  const filename = `KIKES_CAUCA_${prefix}.csv`;
 
   triggerDownload(new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' }), filename);
   showToast(`Plano exportado: ${filename}`, 'success');
 }
 
-function exportExcel(onlyToday) {
-  const entries = getRowsForExport(onlyToday);
+function exportExcel(scope) {
+  const entries = getRowsForExport(scope);
   if (entries.length === 0) {
     showToast('No hay datos para exportar.', 'error');
     return;
@@ -1658,10 +1672,8 @@ function exportExcel(onlyToday) {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumen), 'Resumen_Cauca');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detalle), 'Detalle_Galpones');
 
-  const todayStr = getLocalDateStr();
-  const filename = onlyToday
-    ? `KIKES_CAUCA_Hoy_${State.selectedPlant}_${todayStr}.xlsx`
-    : `KIKES_CAUCA_7Dias_${State.selectedPlant}_${todayStr}.xlsx`;
+  const { prefix } = resolveExportScope(scope);
+  const filename = `KIKES_CAUCA_${prefix}.xlsx`;
   XLSX.writeFile(wb, filename);
   showToast(`Excel exportado: ${filename}`, 'success');
 }
@@ -1726,6 +1738,17 @@ function initEventListeners() {
   document.getElementById('btnExpHoyExcel').addEventListener('click', () => exportExcel(true));
   document.getElementById('btnExpDispCsv').addEventListener('click', () => exportPlainCsv(false));
   document.getElementById('btnExpDispExcel').addEventListener('click', () => exportExcel(false));
+  document.getElementById('lista7Dias').addEventListener('click', (e) => {
+    const csvBtn = e.target.closest('[data-export-csv]');
+    if (csvBtn) {
+      exportPlainCsv(csvBtn.dataset.exportCsv);
+      return;
+    }
+    const xlsxBtn = e.target.closest('[data-export-xlsx]');
+    if (xlsxBtn) {
+      exportExcel(xlsxBtn.dataset.exportXlsx);
+    }
+  });
 
   document.getElementById('btnGuardarConfig').addEventListener('click', () => {
     State.folders = {

@@ -306,6 +306,8 @@ body {
 .day-plant-subhead { font-weight: 800; margin: 6px 0 4px; display: flex; justify-content: space-between; color: #334155; }
 .day-detail-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 12px; margin-bottom: 6px; }
 .day-detail-cell { display: flex; justify-content: space-between; }
+.day-detail-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #e2e8f0; }
+.btn-day-export { padding: 9px 10px; font-size: 12.5px; }
 
 /* AJUSTES */
 .card-title { font-size: 15px; font-weight: 800; margin-bottom: 4px; }
