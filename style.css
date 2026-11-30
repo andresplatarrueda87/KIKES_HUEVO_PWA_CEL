@@ -319,6 +319,7 @@ body {
 .m-field { margin-top: 10px; }
 .m-field label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 4px; }
 .m-field input, .m-field select { width: 100%; border: 1px solid #cbd5e1; border-radius: 9px; padding: 9px 10px; font-size: 13px; background: #fff; }
+.m-field input[readonly], .m-field input:disabled { background: #f1f5f9; color: #475569; cursor: not-allowed; }
 
 /* BOTTOM NAV */
 .bottom-nav {

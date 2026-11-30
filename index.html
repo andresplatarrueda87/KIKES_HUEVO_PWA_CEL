@@ -20,7 +20,7 @@
   <script src="lib/xlsx.full.min.js"></script>
   <script src="lib/mqtt.min.js"></script>
 
-  <link rel="stylesheet" href="style.css?v=17">
+  <link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 
@@ -212,16 +212,17 @@
 
           <div class="m-field">
             <label for="inputFolderAlka1">Carpeta ALKA 1 (1–20)</label>
-            <input type="text" id="inputFolderAlka1">
+            <input type="text" id="inputFolderAlka1" readonly disabled>
           </div>
           <div class="m-field">
             <label for="inputFolderAlka2">Carpeta ALKA 2 (21–30)</label>
-            <input type="text" id="inputFolderAlka2">
+            <input type="text" id="inputFolderAlka2" readonly disabled>
           </div>
           <div class="m-field">
             <label for="inputFolderPalmas">Carpeta ALKA PALMAS (1–8)</label>
-            <input type="text" id="inputFolderPalmas">
+            <input type="text" id="inputFolderPalmas" readonly disabled>
           </div>
+          <p class="card-sub" style="margin-top: 6px;">IDs fijos administrados desde el repositorio (solo lectura).</p>
 
           <div class="m-field">
             <label for="selectPollSec">Auto-consulta archivo de Hoy</label>
@@ -247,27 +248,27 @@
               <span>Activo</span>
             </label>
           </div>
-          <p class="card-sub">Si el modo está en <strong>Auto</strong> y llega un mensaje por MQTT, reemplaza automáticamente los datos de hoy para esa planta. Los 7 días anteriores siempre salen de archivos Drive.</p>
+          <p class="card-sub">Si el modo está en <strong>Auto</strong> y llega un mensaje por MQTT, reemplaza automáticamente los datos de hoy para esa planta. Los 7 días anteriores siempre salen de archivos Drive. Broker y tópicos fijos desde el repositorio (solo lectura).</p>
 
           <div class="m-field">
             <label for="inputMqttBroker">Broker MQTT (WebSocket WSS)</label>
-            <input type="text" id="inputMqttBroker">
+            <input type="text" id="inputMqttBroker" readonly disabled>
           </div>
           <div class="m-field">
             <label for="inputMqttTopicPx1">ALKA 1 · PX1 (Galpones 1–10)</label>
-            <input type="text" id="inputMqttTopicPx1">
+            <input type="text" id="inputMqttTopicPx1" readonly disabled>
           </div>
           <div class="m-field">
             <label for="inputMqttTopicPx2">ALKA 1 · PX2 (Galpones 11–20)</label>
-            <input type="text" id="inputMqttTopicPx2">
+            <input type="text" id="inputMqttTopicPx2" readonly disabled>
           </div>
           <div class="m-field">
             <label for="inputMqttTopicPx3">ALKA 2 · PX3 (Galpones 21–30)</label>
-            <input type="text" id="inputMqttTopicPx3">
+            <input type="text" id="inputMqttTopicPx3" readonly disabled>
           </div>
           <div class="m-field">
             <label for="inputMqttTopicPalmas">ALKA PALMAS · PXPALMAS (Galpones 1–8)</label>
-            <input type="text" id="inputMqttTopicPalmas">
+            <input type="text" id="inputMqttTopicPalmas" readonly disabled>
           </div>
 
           <div class="quick-export-btns" style="margin-top: 10px;">
@@ -319,6 +320,6 @@
 
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=22"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>

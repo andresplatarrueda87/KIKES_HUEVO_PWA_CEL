@@ -73,44 +73,33 @@ const CONFIG = {
 };
 
 function loadSavedFolders() {
-  const saved = JSON.parse(localStorage.getItem(CONFIG.STORAGE_KEYS.FOLDERS) || '{}');
-  if (saved.PALMAS === '0AMF9kxJDWux9Uk9PVA') {
-    saved.PALMAS = PLANTS[2].defaultFolderId;
-    localStorage.setItem(CONFIG.STORAGE_KEYS.FOLDERS, JSON.stringify(saved));
-  }
+  localStorage.removeItem(CONFIG.STORAGE_KEYS.FOLDERS);
   return {
-    ALKA1: saved.ALKA1 || PLANTS[0].defaultFolderId,
-    ALKA2: saved.ALKA2 || PLANTS[1].defaultFolderId,
-    PALMAS: saved.PALMAS || PLANTS[2].defaultFolderId
+    ALKA1: PLANTS[0].defaultFolderId,
+    ALKA2: PLANTS[1].defaultFolderId,
+    PALMAS: PLANTS[2].defaultFolderId
   };
 }
 
 function loadSavedMqttCfg() {
+  let enabled = true;
   try {
     const raw = JSON.parse(localStorage.getItem(CONFIG.STORAGE_KEYS.MQTT_CFG) || '{}');
-    const topics = raw.topics || {};
-    return {
-      enabled: raw.enabled !== false,
-      brokerUrl: String(raw.brokerUrl || DEFAULT_MQTT_BROKER).trim() || DEFAULT_MQTT_BROKER,
-      topics: {
-        PX1: String(topics.PX1 || MQTT_TOPIC_DEFS[0].defaultTopic).trim(),
-        PX2: String(topics.PX2 || MQTT_TOPIC_DEFS[1].defaultTopic).trim(),
-        PX3: String(topics.PX3 || MQTT_TOPIC_DEFS[2].defaultTopic).trim(),
-        PXPALMAS: String(topics.PXPALMAS || MQTT_TOPIC_DEFS[3].defaultTopic).trim()
-      }
-    };
+    enabled = raw.enabled !== false;
   } catch {
-    return {
-      enabled: true,
-      brokerUrl: DEFAULT_MQTT_BROKER,
-      topics: {
-        PX1: MQTT_TOPIC_DEFS[0].defaultTopic,
-        PX2: MQTT_TOPIC_DEFS[1].defaultTopic,
-        PX3: MQTT_TOPIC_DEFS[2].defaultTopic,
-        PXPALMAS: MQTT_TOPIC_DEFS[3].defaultTopic
-      }
-    };
+    enabled = true;
   }
+  localStorage.setItem(CONFIG.STORAGE_KEYS.MQTT_CFG, JSON.stringify({ enabled }));
+  return {
+    enabled,
+    brokerUrl: DEFAULT_MQTT_BROKER,
+    topics: {
+      PX1: MQTT_TOPIC_DEFS[0].defaultTopic,
+      PX2: MQTT_TOPIC_DEFS[1].defaultTopic,
+      PX3: MQTT_TOPIC_DEFS[2].defaultTopic,
+      PXPALMAS: MQTT_TOPIC_DEFS[3].defaultTopic
+    }
+  };
 }
 
 function loadSavedHoySource() {
@@ -174,9 +163,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 function initServiceWorker() {
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW warning:', e));
-  }
+  if (!('serviceWorker' in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reg.update().catch(() => {});
+    });
+  }).catch((e) => console.warn('SW warning:', e));
 }
 
 function getLocalDateStr(d = new Date()) {
@@ -1905,31 +1907,18 @@ function initEventListeners() {
   });
 
   document.getElementById('btnGuardarConfig').addEventListener('click', () => {
-    State.folders = {
-      ALKA1: cleanFolderId(document.getElementById('inputFolderAlka1').value) || PLANTS[0].defaultFolderId,
-      ALKA2: cleanFolderId(document.getElementById('inputFolderAlka2').value) || PLANTS[1].defaultFolderId,
-      PALMAS: cleanFolderId(document.getElementById('inputFolderPalmas').value) || PLANTS[2].defaultFolderId
-    };
+    State.folders = loadSavedFolders();
     const poll = Math.max(0, parseInt(document.getElementById('selectPollSec').value || '60', 10));
     State.pollSec = poll;
-    localStorage.setItem(CONFIG.STORAGE_KEYS.FOLDERS, JSON.stringify(State.folders));
     localStorage.setItem(CONFIG.STORAGE_KEYS.POLL_SEC, String(poll));
     restartPollTimer();
-    showToast('Configuración Drive guardada.', 'success');
+    showToast('Configuración guardada.', 'success');
   });
 
   document.getElementById('btnGuardarMqtt')?.addEventListener('click', () => {
-    State.mqttCfg = {
-      enabled: !!document.getElementById('chkMqttEnabled')?.checked,
-      brokerUrl: document.getElementById('inputMqttBroker')?.value.trim() || DEFAULT_MQTT_BROKER,
-      topics: {
-        PX1: document.getElementById('inputMqttTopicPx1')?.value.trim() || MQTT_TOPIC_DEFS[0].defaultTopic,
-        PX2: document.getElementById('inputMqttTopicPx2')?.value.trim() || MQTT_TOPIC_DEFS[1].defaultTopic,
-        PX3: document.getElementById('inputMqttTopicPx3')?.value.trim() || MQTT_TOPIC_DEFS[2].defaultTopic,
-        PXPALMAS: document.getElementById('inputMqttTopicPalmas')?.value.trim() || MQTT_TOPIC_DEFS[3].defaultTopic
-      }
-    };
-    localStorage.setItem(CONFIG.STORAGE_KEYS.MQTT_CFG, JSON.stringify(State.mqttCfg));
+    const enabled = !!document.getElementById('chkMqttEnabled')?.checked;
+    localStorage.setItem(CONFIG.STORAGE_KEYS.MQTT_CFG, JSON.stringify({ enabled }));
+    State.mqttCfg = loadSavedMqttCfg();
     connectMqttClient();
     showToast('Configuración MQTT guardada y reconectando.', 'success');
   });
