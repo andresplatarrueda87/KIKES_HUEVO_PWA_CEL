@@ -1510,6 +1510,8 @@ function renderWeekView(targetDates, todayStr, visiblePlants, labelScope) {
           <div class="day-detail-actions">
             <button type="button" class="btn-m btn-m-outline btn-day-export" data-export-csv="${f}">&#128196; Plano (.csv)</button>
             <button type="button" class="btn-m btn-m-green btn-day-export" data-export-xlsx="${f}">&#128202; Excel (.xlsx)</button>
+            <button type="button" class="btn-m btn-m-outline btn-day-export" data-export-galpon-csv="${f}">&#127968; Por Galpón (.csv)</button>
+            <button type="button" class="btn-m btn-m-blue btn-day-export" data-export-galpon-xlsx="${f}">&#127968; Por Galpón (.xlsx)</button>
           </div>
         </div>
       </div>
@@ -1678,6 +1680,140 @@ function exportExcel(scope) {
   showToast(`Excel exportado: ${filename}`, 'success');
 }
 
+function buildGalponDividedData(scope) {
+  const entries = getRowsForExport(scope);
+  if (entries.length === 0) {
+    showToast('No hay datos para exportar.', 'error');
+    return null;
+  }
+
+  const { dates, prefix } = resolveExportScope(scope);
+  const datesAsc = dates.slice().sort();
+  const isMultiDay = datesAsc.length > 1;
+  const visiblePlants = getVisiblePlants();
+
+  const entryMap = new Map();
+  for (const e of entries) {
+    entryMap.set(`${e.planta}|${e.fecha}`, e);
+  }
+
+  const colHeaders = ['Planta', 'Galpon', 'Codigo', 'Nombre', ...datesAsc, ...(isMultiDay ? ['Total'] : [])];
+  const sections = [];
+  const aoa = [];
+  const caucaByDate = new Map(datesAsc.map((f) => [f, 0]));
+
+  for (const p of visiblePlants) {
+    const byDateGalpon = new Map();
+    const galponMeta = new Map();
+    for (const f of datesAsc) {
+      const e = entryMap.get(`${p.id}|${f}`);
+      const m = new Map();
+      for (const g of (e?.galpones || [])) {
+        m.set(g.numeroGalpon, Number(g.totalProduccion || 0));
+        if (!galponMeta.has(g.numeroGalpon)) {
+          galponMeta.set(g.numeroGalpon, {
+            codigo: g.codigoGalpon || `GALPON${g.numeroGalpon}`,
+            nombre: g.nombreGalpon || `Galpón ${g.numeroGalpon}`
+          });
+        }
+      }
+      byDateGalpon.set(f, m);
+    }
+
+    const plantSubtotals = new Map(datesAsc.map((f) => [f, 0]));
+    const plantRows = [];
+
+    for (let n = p.minGalpon; n <= p.maxGalpon; n++) {
+      const meta = galponMeta.get(n) || { codigo: `GALPON${n}`, nombre: `Galpón ${n}` };
+      let rowTotal = 0;
+      const dateVals = datesAsc.map((f) => {
+        const val = byDateGalpon.get(f)?.get(n) || 0;
+        rowTotal += val;
+        plantSubtotals.set(f, plantSubtotals.get(f) + val);
+        caucaByDate.set(f, caucaByDate.get(f) + val);
+        return val;
+      });
+      plantRows.push([p.name, n, meta.codigo, meta.nombre, ...dateVals, ...(isMultiDay ? [rowTotal] : [])]);
+    }
+
+    let plantGrandTotal = 0;
+    const subtotalVals = datesAsc.map((f) => {
+      const s = plantSubtotals.get(f) || 0;
+      plantGrandTotal += s;
+      return s;
+    });
+    const subtotalRow = [p.name, 'SUBTOTAL', `TOTAL_${p.id}`, `SUBTOTAL ${p.name}`, ...subtotalVals, ...(isMultiDay ? [plantGrandTotal] : [])];
+    const sheetName = p.name.replace(/\s+/g, '_').slice(0, 31);
+    const titleBanner = `=== ${p.name} (Galpones ${p.rangeLabel}) ===`;
+
+    sections.push({
+      plant: p,
+      sheetName,
+      titleBanner,
+      sheetAoa: [[titleBanner], colHeaders, ...plantRows, subtotalRow]
+    });
+
+    if (aoa.length > 0) aoa.push([]);
+    aoa.push([titleBanner]);
+    aoa.push(colHeaders);
+    for (const r of plantRows) aoa.push(r);
+    aoa.push(subtotalRow);
+  }
+
+  if (visiblePlants.length > 1) {
+    let caucaGrandTotal = 0;
+    const caucaVals = datesAsc.map((f) => {
+      const s = caucaByDate.get(f) || 0;
+      caucaGrandTotal += s;
+      return s;
+    });
+    aoa.push([]);
+    aoa.push(['CAUCA', 'TOTAL', 'TOTAL_CAUCA', 'TOTAL SECCIONAL CAUCA', ...caucaVals, ...(isMultiDay ? [caucaGrandTotal] : [])]);
+  }
+
+  return { prefix, aoa, sections, colCount: colHeaders.length };
+}
+
+function exportGalponCsv(scope) {
+  const data = buildGalponDividedData(scope);
+  if (!data) return;
+
+  const sep = document.getElementById('selectCsvSep').value || ',';
+  const lines = data.aoa.map((row) => row.join(sep));
+  const filename = `KIKES_CAUCA_Galpones_${data.prefix}.csv`;
+
+  triggerDownload(new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' }), filename);
+  showToast(`Plano por galpón exportado: ${filename}`, 'success');
+}
+
+function exportGalponExcel(scope) {
+  if (typeof XLSX === 'undefined') {
+    showToast('Librería XLSX no disponible.', 'error');
+    return;
+  }
+  const data = buildGalponDividedData(scope);
+  if (!data) return;
+
+  const applyCols = (ws, colCount) => {
+    const cols = [{ wch: 15 }, { wch: 10 }, { wch: 14 }, { wch: 24 }];
+    for (let i = 4; i < colCount; i++) cols.push({ wch: 13 });
+    ws['!cols'] = cols;
+    return ws;
+  };
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, applyCols(XLSX.utils.aoa_to_sheet(data.aoa), data.colCount), 'Por_Galpon');
+  if (data.sections.length > 1) {
+    for (const sec of data.sections) {
+      XLSX.utils.book_append_sheet(wb, applyCols(XLSX.utils.aoa_to_sheet(sec.sheetAoa), data.colCount), sec.sheetName);
+    }
+  }
+
+  const filename = `KIKES_CAUCA_Galpones_${data.prefix}.xlsx`;
+  XLSX.writeFile(wb, filename);
+  showToast(`Excel por galpón exportado: ${filename}`, 'success');
+}
+
 function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -1732,12 +1868,20 @@ function initEventListeners() {
 
   document.getElementById('btnQuickHoyCsv').addEventListener('click', () => exportPlainCsv(true));
   document.getElementById('btnQuickHoyExcel').addEventListener('click', () => exportExcel(true));
+  document.getElementById('btnQuickHoyGalponCsv').addEventListener('click', () => exportGalponCsv(true));
+  document.getElementById('btnQuickHoyGalponExcel').addEventListener('click', () => exportGalponExcel(true));
   document.getElementById('btnQuickDispCsv').addEventListener('click', () => exportPlainCsv(false));
   document.getElementById('btnQuickDispExcel').addEventListener('click', () => exportExcel(false));
+  document.getElementById('btnQuickDispGalponCsv').addEventListener('click', () => exportGalponCsv(false));
+  document.getElementById('btnQuickDispGalponExcel').addEventListener('click', () => exportGalponExcel(false));
   document.getElementById('btnExpHoyCsv').addEventListener('click', () => exportPlainCsv(true));
   document.getElementById('btnExpHoyExcel').addEventListener('click', () => exportExcel(true));
+  document.getElementById('btnExpHoyGalponCsv').addEventListener('click', () => exportGalponCsv(true));
+  document.getElementById('btnExpHoyGalponExcel').addEventListener('click', () => exportGalponExcel(true));
   document.getElementById('btnExpDispCsv').addEventListener('click', () => exportPlainCsv(false));
   document.getElementById('btnExpDispExcel').addEventListener('click', () => exportExcel(false));
+  document.getElementById('btnExpDispGalponCsv').addEventListener('click', () => exportGalponCsv(false));
+  document.getElementById('btnExpDispGalponExcel').addEventListener('click', () => exportGalponExcel(false));
   document.getElementById('lista7Dias').addEventListener('click', (e) => {
     const csvBtn = e.target.closest('[data-export-csv]');
     if (csvBtn) {
@@ -1747,6 +1891,16 @@ function initEventListeners() {
     const xlsxBtn = e.target.closest('[data-export-xlsx]');
     if (xlsxBtn) {
       exportExcel(xlsxBtn.dataset.exportXlsx);
+      return;
+    }
+    const galponCsvBtn = e.target.closest('[data-export-galpon-csv]');
+    if (galponCsvBtn) {
+      exportGalponCsv(galponCsvBtn.dataset.exportGalponCsv);
+      return;
+    }
+    const galponXlsxBtn = e.target.closest('[data-export-galpon-xlsx]');
+    if (galponXlsxBtn) {
+      exportGalponExcel(galponXlsxBtn.dataset.exportGalponXlsx);
     }
   });
 

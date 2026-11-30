@@ -20,7 +20,7 @@
   <script src="lib/xlsx.full.min.js"></script>
   <script src="lib/mqtt.min.js"></script>
 
-  <link rel="stylesheet" href="style.css?v=16">
+  <link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
 
@@ -113,6 +113,8 @@
           <div class="quick-export-btns">
             <button class="btn-m btn-m-outline" id="btnQuickHoyCsv">&#128196; Plano (.csv)</button>
             <button class="btn-m btn-m-green" id="btnQuickHoyExcel">&#128202; Excel (.xlsx)</button>
+            <button class="btn-m btn-m-outline" id="btnQuickHoyGalponCsv">&#127968; Por Galpón (.csv)</button>
+            <button class="btn-m btn-m-blue" id="btnQuickHoyGalponExcel">&#127968; Por Galpón (.xlsx)</button>
           </div>
         </div>
       </section>
@@ -156,6 +158,8 @@
           <div class="quick-export-btns">
             <button class="btn-m btn-m-outline" id="btnQuickDispCsv">&#128196; Plano (.csv)</button>
             <button class="btn-m btn-m-green" id="btnQuickDispExcel">&#128202; Excel (.xlsx)</button>
+            <button class="btn-m btn-m-outline" id="btnQuickDispGalponCsv">&#127968; Por Galpón (.csv)</button>
+            <button class="btn-m btn-m-blue" id="btnQuickDispGalponExcel">&#127968; Por Galpón (.xlsx)</button>
           </div>
         </div>
       </section>
@@ -171,6 +175,8 @@
             <div class="quick-export-btns">
               <button class="btn-m btn-m-outline" id="btnExpHoyCsv">&#128196; Plano Hoy (.csv)</button>
               <button class="btn-m btn-m-green" id="btnExpHoyExcel">&#128202; Excel Hoy (.xlsx)</button>
+              <button class="btn-m btn-m-outline" id="btnExpHoyGalponCsv">&#127968; Galpón Hoy (.csv)</button>
+              <button class="btn-m btn-m-blue" id="btnExpHoyGalponExcel">&#127968; Galpón Hoy (.xlsx)</button>
             </div>
           </div>
 
@@ -179,6 +185,8 @@
             <div class="quick-export-btns">
               <button class="btn-m btn-m-outline" id="btnExpDispCsv">&#128196; Plano Disponibles (.csv)</button>
               <button class="btn-m btn-m-green" id="btnExpDispExcel">&#128202; Excel Disponibles (.xlsx)</button>
+              <button class="btn-m btn-m-outline" id="btnExpDispGalponCsv">&#127968; Galpón 7d+Hoy (.csv)</button>
+              <button class="btn-m btn-m-blue" id="btnExpDispGalponExcel">&#127968; Galpón 7d+Hoy (.xlsx)</button>
             </div>
           </div>
 
@@ -311,6 +319,6 @@
 
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=21"></script>
+  <script src="app.js?v=22"></script>
 </body>
 </html>

@@ -283,6 +283,7 @@ body {
 
 .btn-m { border: none; border-radius: 10px; padding: 11px 10px; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
 .btn-m-green { background: var(--green); color: #fff; }
+.btn-m-blue { background: #1d4ed8; color: #fff; }
 .btn-m-outline { background: #f8fafc; color: var(--text); border: 1px solid #cbd5e1; }
 .btn-m-danger { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; padding: 8px 14px; }
 
