@@ -227,10 +227,15 @@
           <div class="m-field">
             <label for="selectPollSec">Auto-consulta archivo de Hoy</label>
             <select id="selectPollSec">
-              <option value="30">Cada 30 segundos</option>
-              <option value="60" selected>Cada 60 segundos</option>
+              <option value="0" selected>Solo manual</option>
               <option value="300">Cada 5 minutos</option>
-              <option value="0">Solo manual</option>
+              <option value="600">Cada 10 minutos</option>
+              <option value="900">Cada 15 minutos</option>
+              <option value="1800">Cada 30 minutos</option>
+              <option value="3600">Cada 60 minutos (1 hora)</option>
+              <option value="14400">Cada 4 horas</option>
+              <option value="28800">Cada 8 horas</option>
+              <option value="86400">Cada 24 horas</option>
             </select>
           </div>
 
@@ -320,6 +325,6 @@
 
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=24"></script>
+  <script src="app.js?v=25"></script>
 </body>
 </html>

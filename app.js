@@ -107,12 +107,23 @@ function loadSavedHoySource() {
   return s === 'mqtt' || s === 'drive' || s === 'auto' ? s : 'auto';
 }
 
+const VALID_POLL_SECONDS = new Set([0, 300, 600, 900, 1800, 3600, 14400, 28800, 86400]);
+
+function loadSavedPollSec() {
+  const raw = localStorage.getItem(CONFIG.STORAGE_KEYS.POLL_SEC);
+  if (raw === null || raw === '') return 0;
+  const parsed = parseInt(raw, 10);
+  if (VALID_POLL_SECONDS.has(parsed)) return parsed;
+  localStorage.removeItem(CONFIG.STORAGE_KEYS.POLL_SEC);
+  return 0;
+}
+
 const State = {
   accessToken: localStorage.getItem(CONFIG.STORAGE_KEYS.AUTH_TOKEN) || null,
   tokenExpiry: parseInt(localStorage.getItem(CONFIG.STORAGE_KEYS.AUTH_EXPIRY) || '0', 10),
   userInfo: JSON.parse(localStorage.getItem(CONFIG.STORAGE_KEYS.USER_INFO) || 'null'),
   folders: loadSavedFolders(),
-  pollSec: parseInt(localStorage.getItem(CONFIG.STORAGE_KEYS.POLL_SEC) || '60', 10),
+  pollSec: loadSavedPollSec(),
   hoySource: loadSavedHoySource(),
   mqttCfg: loadSavedMqttCfg(),
 
@@ -1908,7 +1919,7 @@ function initEventListeners() {
 
   document.getElementById('btnGuardarConfig').addEventListener('click', () => {
     State.folders = loadSavedFolders();
-    const poll = Math.max(0, parseInt(document.getElementById('selectPollSec').value || '60', 10));
+    const poll = Math.max(0, parseInt(document.getElementById('selectPollSec').value || '0', 10));
     State.pollSec = poll;
     localStorage.setItem(CONFIG.STORAGE_KEYS.POLL_SEC, String(poll));
     restartPollTimer();
