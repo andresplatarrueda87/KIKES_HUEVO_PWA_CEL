@@ -504,19 +504,33 @@ function handleIncomingMqttMessage(topic, payloadStr, isRetained = false) {
     persistMqttCache();
     flashMqttDot();
     updateMqttStatusLabel();
-    renderAll();
-    setTimeout(() => {
-      const cutoff = Date.now() - 5500;
-      let cleaned = false;
-      for (const [k, ts] of State.recentMqttChanges.entries()) {
-        if (ts <= cutoff) {
-          State.recentMqttChanges.delete(k);
-          cleaned = true;
-        }
-      }
-      if (cleaned) renderAll();
-    }, 5800);
+    renderAll({ animateChart: false });
+    scheduleMqttFlashCleanup();
   }
+}
+
+let mqttFlashCleanupTimer = null;
+
+function clearExpiredMqttCardFlashes() {
+  const cutoff = Date.now() - 5500;
+  for (const [k, ts] of State.recentMqttChanges.entries()) {
+    if (ts <= cutoff) {
+      State.recentMqttChanges.delete(k);
+      document.querySelectorAll('.mgalpon-card.mqtt-flash').forEach((card) => {
+        if (card.dataset.galponKey === k) {
+          card.classList.remove('mqtt-flash');
+        }
+      });
+    }
+  }
+}
+
+function scheduleMqttFlashCleanup() {
+  if (mqttFlashCleanupTimer) clearTimeout(mqttFlashCleanupTimer);
+  mqttFlashCleanupTimer = setTimeout(() => {
+    mqttFlashCleanupTimer = null;
+    clearExpiredMqttCardFlashes();
+  }, 5800);
 }
 
 function updateMqttStatusLabel() {
@@ -1692,7 +1706,7 @@ function buildPlantSectionRender(plant, section, byNum, totalPlanta, recentCutof
     }
 
     cards.push(`
-      <div class="mgalpon-card p-${plant.id} ${val === 0 ? 'zero' : ''} ${gSrc === 'MQTT' ? 'is-mqtt' : ''} ${isFlash ? 'mqtt-flash' : ''}">
+      <div class="mgalpon-card p-${plant.id} ${val === 0 ? 'zero' : ''} ${gSrc === 'MQTT' ? 'is-mqtt' : ''} ${isFlash ? 'mqtt-flash' : ''}" data-galpon-key="${plant.id}|${n}">
         <div class="mgalpon-top">
           <span class="mgalpon-name-wrap">
             <span class="plant-led mini-led ${gFreshness.cls}" data-led-ts="${escapeHtml(gFreshness.tsIso)}" title="${escapeHtml(gFreshness.title)}"></span>
@@ -1714,7 +1728,8 @@ function buildPlantSectionRender(plant, section, byNum, totalPlanta, recentCutof
   return { cardsHtml: cards.join(''), total: sectionTotal, diff: sectionDiff, source: sectionSource, latestUpdatedAt };
 }
 
-function renderAll() {
+function renderAll(options = {}) {
+  const animateChart = options.animateChart !== false;
   const todayStr = getLocalDateStr();
   const targetDates = getTarget8Dates(todayStr);
   const visiblePlants = getVisiblePlants();
@@ -1815,24 +1830,65 @@ function renderAll() {
   }).join('');
 
   document.getElementById('contenedorGalponesHoy').innerHTML = blocksHtml;
-  renderWeekView(targetDates, todayStr, visiblePlants, labelScope);
+  renderWeekView(targetDates, todayStr, visiblePlants, labelScope, { animateChart });
 }
 
-function renderWeekView(targetDates, todayStr, visiblePlants, labelScope) {
+const WEEK_VIEW_CACHE = {
+  lastChartSignature: null,
+  lastListSignature: null
+};
+
+function renderWeekView(targetDates, todayStr, visiblePlants, labelScope, options = {}) {
+  const animateChart = options.animateChart !== false;
   const ascDates = [...targetDates].reverse();
   const labels = ascDates.map((f) => (f === todayStr ? 'Hoy' : f.slice(5)));
 
-  if (State.chart) {
-    State.chart.data.labels = labels;
-    State.chart.data.datasets = visiblePlants.map((p) => ({
-      label: p.name,
-      data: ascDates.map((f) => Number(getEffectivePlantEntry(p.id, f)?.totalPlanta || 0)),
-      backgroundColor: p.color,
-      borderRadius: 4,
-      maxBarThickness: 28
-    }));
-    State.chart.update();
+  const nextSeries = visiblePlants.map((p) => ({
+    id: p.id,
+    label: p.name,
+    color: p.color,
+    data: ascDates.map((f) => Number(getEffectivePlantEntry(p.id, f)?.totalPlanta || 0))
+  }));
+  const dataSignature = JSON.stringify({
+    scope: labelScope,
+    labels,
+    series: nextSeries.map((s) => ({ id: s.id, data: s.data }))
+  });
+
+  if (State.chart && WEEK_VIEW_CACHE.lastChartSignature !== dataSignature) {
+    WEEK_VIEW_CACHE.lastChartSignature = dataSignature;
+
+    const currentDatasets = State.chart.data.datasets || [];
+    const currentIds = currentDatasets.map((d) => d._plantId).join(',');
+    const nextIds = nextSeries.map((s) => s.id).join(',');
+    const currentLabelsJson = JSON.stringify(State.chart.data.labels || []);
+    const sameStructure = currentDatasets.length === nextSeries.length
+      && currentIds === nextIds
+      && currentLabelsJson === JSON.stringify(labels);
+
+    if (sameStructure) {
+      for (let i = 0; i < nextSeries.length; i++) {
+        currentDatasets[i].data = nextSeries[i].data;
+      }
+      State.chart.update(animateChart ? undefined : 'none');
+    } else {
+      State.chart.data.labels = labels;
+      State.chart.data.datasets = nextSeries.map((s) => ({
+        _plantId: s.id,
+        label: s.label,
+        data: s.data,
+        backgroundColor: s.color,
+        borderRadius: 4,
+        maxBarThickness: 28
+      }));
+      State.chart.update();
+    }
   }
+
+  if (WEEK_VIEW_CACHE.lastListSignature === dataSignature) {
+    return;
+  }
+  WEEK_VIEW_CACHE.lastListSignature = dataSignature;
 
   const dayTotals = ascDates.map((f) => getDayTotalForVisible(f).total);
   const totalSemana = dayTotals.reduce((a, b) => a + b, 0);
@@ -1845,9 +1901,18 @@ function renderWeekView(targetDates, todayStr, visiblePlants, labelScope) {
   document.getElementById('lblPromSemana').textContent = promSemana.toLocaleString();
   document.getElementById('lblDiasCargados').textContent = `${diasConDato} / 8`;
 
+  const listaEl = document.getElementById('lista7Dias');
+  const expandedDates = new Set(
+    Array.from(listaEl.querySelectorAll('.day-item'))
+      .filter((el) => !el.querySelector('.day-detail')?.classList.contains('hidden'))
+      .map((el) => el.dataset.fecha)
+      .filter(Boolean)
+  );
+
   const listHtml = targetDates.map((f) => {
     const isToday = f === todayStr;
     const { total } = getDayTotalForVisible(f);
+    const isOpen = expandedDates.has(f);
 
     const plantDetails = visiblePlants.map((p) => {
       const e = getEffectivePlantEntry(p.id, f);
@@ -1867,7 +1932,7 @@ function renderWeekView(targetDates, todayStr, visiblePlants, labelScope) {
     }).join('');
 
     return `
-      <div class="day-item ${isToday ? 'is-today' : ''}">
+      <div class="day-item ${isToday ? 'is-today' : ''}" data-fecha="${f}">
         <button class="day-row-btn" onclick="this.nextElementSibling.classList.toggle('hidden')">
           <div class="day-left">
             <strong>${isToday ? `${f} (Hoy)` : formatFriendlyDate(f)}</strong>
@@ -1878,7 +1943,7 @@ function renderWeekView(targetDates, todayStr, visiblePlants, labelScope) {
             <span>huevos</span>
           </div>
         </button>
-        <div class="day-detail hidden">
+        <div class="day-detail ${isOpen ? '' : 'hidden'}">
           ${plantDetails}
           <div class="day-detail-actions">
             <button type="button" class="btn-m btn-m-outline btn-day-export" data-export-csv="${f}">&#128196; Plano (.csv)</button>
@@ -1891,7 +1956,7 @@ function renderWeekView(targetDates, todayStr, visiblePlants, labelScope) {
     `;
   }).join('');
 
-  document.getElementById('lista7Dias').innerHTML = listHtml;
+  listaEl.innerHTML = listHtml;
 }
 
 function formatFriendlyDate(dateStr) {
