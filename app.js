@@ -8,6 +8,7 @@ const PLANTS = [
   {
     id: 'ALKA1',
     name: 'ALKA 1',
+    sheetTabName: 'ALKA_1',
     prodLabel: 'Producción 1 (PX1) y Producción 2 (PX2)',
     rangeLabel: '1–20',
     minGalpon: 1,
@@ -22,6 +23,7 @@ const PLANTS = [
   {
     id: 'ALKA2',
     name: 'ALKA 2',
+    sheetTabName: 'ALKA_2',
     prodLabel: 'Producción 3 · PX3',
     rangeLabel: '21–30',
     minGalpon: 21,
@@ -35,6 +37,7 @@ const PLANTS = [
   {
     id: 'PALMAS',
     name: 'ALKA PALMAS',
+    sheetTabName: 'ALKA_PALMAS',
     prodLabel: 'Producción Palmas · PXPALMAS',
     rangeLabel: '1–8',
     minGalpon: 1,
@@ -47,6 +50,9 @@ const PLANTS = [
   }
 ];
 
+const CAUCA_CONSOLIDATED_FOLDER_ID = '1OlZQIeF3ud7EE0SxLg9J2tNJigyKxhAs';
+const REQUIRED_SCOPE_VERSION = 'v2_sheets';
+
 const MQTT_TOPIC_DEFS = [
   { key: 'PX1', label: 'ALKA 1 · PX1 (1–10)', plantId: 'ALKA1', minGalpon: 1, maxGalpon: 10, defaultTopic: '@/KIKES/ALKA1/PX1/CONTEO' },
   { key: 'PX2', label: 'ALKA 1 · PX2 (11–20)', plantId: 'ALKA1', minGalpon: 11, maxGalpon: 20, defaultTopic: '@/KIKES/ALKA1/PX2/CONTEO' },
@@ -58,14 +64,16 @@ const DEFAULT_MQTT_BROKER = 'wss://broker.emqx.io:8084/mqtt';
 
 const CONFIG = {
   CLIENT_ID: '830764017290-lhj433d1luv0okqfefs1maba7omrjjjj.apps.googleusercontent.com',
-  SCOPES: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email',
+  SCOPES: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email',
   STORAGE_KEYS: {
     AUTH_TOKEN: 'kikes_cauca_cel_token',
     AUTH_EXPIRY: 'kikes_cauca_cel_expiry',
     USER_INFO: 'kikes_cauca_cel_user',
+    SCOPE_VERSION: 'kikes_cauca_cel_scope_ver',
     FOLDERS: 'kikes_cauca_cel_folders',
     POLL_SEC: 'kikes_cauca_cel_poll_sec',
     CACHE_DAYS: 'kikes_cauca_cel_cache_days',
+    CONSOLIDATED_META: 'kikes_cauca_cel_consolidated_meta',
     HOY_SOURCE: 'kikes_cauca_cel_hoy_source',
     MQTT_CFG: 'kikes_cauca_cel_mqtt_cfg',
     MQTT_TODAY: 'kikes_cauca_cel_mqtt_today'
@@ -594,6 +602,7 @@ function initGisAuthClient() {
           State.tokenExpiry = Date.now() + (parseInt(res.expires_in || '3600', 10) * 1000) - 60000;
           localStorage.setItem(CONFIG.STORAGE_KEYS.AUTH_TOKEN, State.accessToken);
           localStorage.setItem(CONFIG.STORAGE_KEYS.AUTH_EXPIRY, State.tokenExpiry.toString());
+          localStorage.setItem(CONFIG.STORAGE_KEYS.SCOPE_VERSION, REQUIRED_SCOPE_VERSION);
           await onAuthenticated();
         }
       }
@@ -603,8 +612,11 @@ function initGisAuthClient() {
 
 function loginWithGoogle() {
   if (!gisTokenClient) initGisAuthClient();
+  const promptMode = localStorage.getItem(CONFIG.STORAGE_KEYS.SCOPE_VERSION) === REQUIRED_SCOPE_VERSION
+    ? 'select_account'
+    : 'consent select_account';
   if (gisTokenClient) {
-    gisTokenClient.requestAccessToken({ prompt: 'select_account' });
+    gisTokenClient.requestAccessToken({ prompt: promptMode });
   } else {
     const redirectUri = window.location.origin + window.location.pathname;
     const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?` +
@@ -612,7 +624,7 @@ function loginWithGoogle() {
       `&redirect_uri=${encodeURIComponent(redirectUri)}` +
       `&response_type=token` +
       `&scope=${encodeURIComponent(CONFIG.SCOPES)}` +
-      `&prompt=select_account`;
+      `&prompt=${encodeURIComponent(promptMode)}`;
     window.location.href = authUrl;
   }
 }
@@ -629,6 +641,7 @@ async function checkUrlHashToken() {
   State.tokenExpiry = Date.now() + (expiresIn * 1000) - 60000;
   localStorage.setItem(CONFIG.STORAGE_KEYS.AUTH_TOKEN, State.accessToken);
   localStorage.setItem(CONFIG.STORAGE_KEYS.AUTH_EXPIRY, State.tokenExpiry.toString());
+  localStorage.setItem(CONFIG.STORAGE_KEYS.SCOPE_VERSION, REQUIRED_SCOPE_VERSION);
   window.history.replaceState(null, '', window.location.pathname);
 
   await onAuthenticated();
@@ -700,8 +713,299 @@ function updateUserUI() {
 }
 
 // =============================================================================
-// DRIVE SYNC (INICIO: 8 DÍAS x 3 PLANTAS | DESPUÉS: SOLO HOY)
+// DRIVE + GOOGLE SHEETS SYNC (INICIO: 8 DÍAS | DESPUÉS: SOLO HOY)
 // =============================================================================
+function parseIsoMs(iso) {
+  if (!iso) return 0;
+  const ms = new Date(iso).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+async function googleApiFetchJson(url) {
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${State.accessToken}` }
+  });
+  if (res.status === 401) throw new Error('AUTH_EXPIRED');
+  if (!res.ok) {
+    const txt = await res.text();
+    if (res.status === 403 && (/insufficient authentication scopes|ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficientPermissions/i.test(txt))) {
+      throw new Error('SCOPE_UPGRADE_REQUIRED');
+    }
+    throw new Error(`HTTP ${res.status}: ${txt}`);
+  }
+  return res.json();
+}
+
+async function driveListByQuery(q, fields = 'nextPageToken,files(id,name,mimeType,modifiedTime)') {
+  const files = [];
+  let pageToken = null;
+  do {
+    let url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=${encodeURIComponent(fields)}&orderBy=name desc&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true`;
+    if (pageToken) url += `&pageToken=${encodeURIComponent(pageToken)}`;
+    const data = await googleApiFetchJson(url);
+    if (Array.isArray(data.files)) files.push(...data.files);
+    pageToken = data.nextPageToken || null;
+  } while (pageToken);
+  return files;
+}
+
+function loadConsolidatedMetaCache() {
+  try {
+    return JSON.parse(localStorage.getItem(CONFIG.STORAGE_KEYS.CONSOLIDATED_META) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function saveConsolidatedMetaCache(metaObj) {
+  try {
+    localStorage.setItem(CONFIG.STORAGE_KEYS.CONSOLIDATED_META, JSON.stringify(metaObj || {}));
+  } catch { }
+}
+
+async function listCaucaConsolidatedSheets(neededMonthSet = null) {
+  const rootFolders = await driveListByQuery(
+    `'${CAUCA_CONSOLIDATED_FOLDER_ID}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed=false`,
+    'nextPageToken,files(id,name)'
+  );
+  const yearSet = neededMonthSet && neededMonthSet.size > 0
+    ? new Set(Array.from(neededMonthSet).map((mk) => mk.slice(0, 4)))
+    : null;
+  const yearFolders = rootFolders.filter((f) => {
+    const y = String(f.name || '').trim();
+    return /^\d{4}$/.test(y) && (!yearSet || yearSet.has(y));
+  });
+  const byMonthKey = new Map();
+
+  for (const yf of yearFolders) {
+    const yearStr = String(yf.name).trim();
+    const sheets = await driveListByQuery(
+      `'${yf.id}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed=false`,
+      'nextPageToken,files(id,name,modifiedTime)'
+    );
+
+    for (const f of sheets) {
+      const m = String(f.name || '').trim().match(/^(?:Consolidado_)?CAUCA_(\d{4})_(\d{2})$/);
+      if (!m || m[1] !== yearStr) continue;
+      const monthNum = parseInt(m[2], 10);
+      if (monthNum < 1 || monthNum > 12) continue;
+
+      const monthKey = `${m[1]}-${m[2]}`;
+      if (neededMonthSet && neededMonthSet.size > 0 && !neededMonthSet.has(monthKey)) continue;
+
+      const expectedName = `CAUCA_${m[1]}_${m[2]}`;
+      const prev = byMonthKey.get(monthKey);
+      if (!prev || f.name === expectedName) {
+        byMonthKey.set(monthKey, {
+          year: m[1],
+          mm: m[2],
+          monthNum,
+          monthKey,
+          sheet: f
+        });
+      }
+    }
+  }
+
+  return Array.from(byMonthKey.values()).sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+}
+
+function normalizePlantDayRows(plant, rawRows) {
+  const byNum = new Map();
+  for (const r of (rawRows || [])) {
+    const num = Number(r.numeroGalpon);
+    if (!Number.isFinite(num)) continue;
+    byNum.set(num, {
+      numeroGalpon: num,
+      codigoGalpon: String(r.codigoGalpon || '').trim() || `GALPON${num}`,
+      nombreGalpon: String(r.nombreGalpon || '').trim() || `Galpón ${num}`,
+      totalProduccion: Number(r.totalProduccion || 0)
+    });
+  }
+
+  const galpones = [];
+  const used = new Set();
+  if (plant && Number.isFinite(plant.minGalpon) && Number.isFinite(plant.maxGalpon)) {
+    for (let n = plant.minGalpon; n <= plant.maxGalpon; n++) {
+      used.add(n);
+      const found = byNum.get(n);
+      galpones.push(found || {
+        numeroGalpon: n,
+        codigoGalpon: `GALPON${n}`,
+        nombreGalpon: `Galpón ${n}`,
+        totalProduccion: 0
+      });
+    }
+  }
+
+  for (const [n, row] of byNum.entries()) {
+    if (!used.has(n)) galpones.push(row);
+  }
+
+  galpones.sort((a, b) => a.numeroGalpon - b.numeroGalpon);
+  const totalPlanta = galpones.reduce((acc, g) => acc + Number(g.totalProduccion || 0), 0);
+  return { galpones, totalPlanta };
+}
+
+function areDayRowsIdentical(existingGalpones, normalizedGalpones) {
+  if (!Array.isArray(existingGalpones) || existingGalpones.length === 0) return false;
+  if (existingGalpones.length !== normalizedGalpones.length) return false;
+
+  const prevByNum = new Map(existingGalpones.map((g) => [Number(g.numeroGalpon), Number(g.totalProduccion || 0)]));
+  for (const g of normalizedGalpones) {
+    if (!prevByNum.has(g.numeroGalpon)) return false;
+    if (prevByNum.get(g.numeroGalpon) !== Number(g.totalProduccion || 0)) return false;
+  }
+  return true;
+}
+
+function parseCaucaTabDays(plant, yearStr, mmStr, rows, todayStr, targetSet) {
+  if (!Array.isArray(rows) || rows.length < 2) return [];
+
+  const headers = rows[0] || [];
+  const dayCols = [];
+  for (let c = 2; c < headers.length; c++) {
+    const m = String(headers[c] || '').trim().match(/^(\d{2})\/\d{2}$/);
+    if (!m) continue;
+    const dayNum = parseInt(m[1], 10);
+    if (dayNum < 1 || dayNum > 31) continue;
+    const fecha = `${yearStr}-${mmStr}-${String(dayNum).padStart(2, '0')}`;
+    if (fecha >= todayStr) continue;
+    if (targetSet && !targetSet.has(fecha)) continue;
+    dayCols.push({ colIdx: c, fecha, hasAnyNumeric: false, rawRows: [] });
+  }
+  if (dayCols.length === 0) return [];
+
+  for (let r = 1; r < rows.length; r++) {
+    const row = rows[r] || [];
+    const col0 = String(row[0] || '').trim();
+    const code = String(row[1] || '').trim().toUpperCase();
+    if (code === 'TOTAL' || col0.toUpperCase().startsWith('TOTAL')) continue;
+
+    const gm = code.match(/^GALPON(\d+)$/) || col0.match(/(\d+)/);
+    if (!gm) continue;
+    const gNum = parseInt(gm[1], 10);
+    if (gNum < plant.minGalpon || gNum > plant.maxGalpon) continue;
+
+    for (const dc of dayCols) {
+      const rawVal = row[dc.colIdx];
+      if (rawVal === '' || rawVal === null || rawVal === undefined) continue;
+      const numVal = typeof rawVal === 'number'
+        ? rawVal
+        : Number(String(rawVal).replace(/[^\d.-]/g, ''));
+      if (!Number.isFinite(numVal)) continue;
+
+      dc.hasAnyNumeric = true;
+      dc.rawRows.push({
+        numeroGalpon: gNum,
+        codigoGalpon: code || `GALPON${gNum}`,
+        nombreGalpon: col0 || `Galpón ${gNum}`,
+        totalProduccion: Math.round(numVal)
+      });
+    }
+  }
+
+  const out = [];
+  for (const dc of dayCols) {
+    if (!dc.hasAnyNumeric) continue;
+    const normalized = normalizePlantDayRows(plant, dc.rawRows);
+    out.push({ fecha: dc.fecha, ...normalized });
+  }
+  return out;
+}
+
+async function fetchAndParseCaucaWorkbook(caucaItem, plantsList, todayStr, targetSet) {
+  const ranges = plantsList.map((p) => `${p.sheetTabName}!A2:AZ200`);
+  const qs = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(caucaItem.sheet.id)}/values:batchGet?${qs}&valueRenderOption=UNFORMATTED_VALUE`;
+  const data = await googleApiFetchJson(url);
+  const valueRanges = data?.valueRanges || [];
+
+  const resultByPlant = new Map();
+  for (let i = 0; i < plantsList.length; i++) {
+    const plant = plantsList[i];
+    const rows = valueRanges[i]?.values || [];
+    resultByPlant.set(
+      plant.id,
+      parseCaucaTabDays(plant, caucaItem.year, caucaItem.mm, rows, todayStr, targetSet)
+    );
+  }
+  return resultByPlant;
+}
+
+async function syncConsolidatedForPast8Days(rootCsvMapByPlant, targetDates, targetSet, todayStr, forceRefreshAll) {
+  const neededMonths = new Set(targetDates.filter((f) => f < todayStr).map((f) => f.slice(0, 7)));
+  if (neededMonths.size === 0) return { updated: 0, updatedKeys: new Set() };
+
+  const workbooks = await listCaucaConsolidatedSheets(neededMonths);
+  const wbMetaCache = loadConsolidatedMetaCache();
+  const updatedKeys = new Set();
+  let updated = 0;
+
+  for (const wb of workbooks) {
+    const pastDatesInMonth = targetDates.filter((f) => f < todayStr && f.startsWith(wb.monthKey));
+    const knownWb = wbMetaCache[wb.sheet.id];
+    const wbMod = wb.sheet.modifiedTime || '';
+    const wbUnchanged = !forceRefreshAll
+      && knownWb
+      && knownWb.modifiedTime === wbMod
+      && pastDatesInMonth.every((f) => PLANTS.every((p) => {
+        const c = State.storeMap.get(`${p.id}|${f}`);
+        return c && c.sourceType;
+      }));
+
+    if (wbUnchanged) continue;
+
+    const parsedByPlant = await fetchAndParseCaucaWorkbook(wb, PLANTS, todayStr, targetSet);
+    const wbModMs = parseIsoMs(wbMod);
+
+    for (const plant of PLANTS) {
+      const days = parsedByPlant.get(plant.id) || [];
+      const plantCsvMap = rootCsvMapByPlant.get(plant.id);
+
+      for (const day of days) {
+        if (day.fecha >= todayStr || !targetSet.has(day.fecha)) continue;
+
+        const rootCsv = plantCsvMap?.get(day.fecha);
+        if (rootCsv && parseIsoMs(rootCsv.modifiedTime) > wbModMs) {
+          // Si el CSV diario en Drive fue actualizado DESPUÉS del consolidado, prevalece el CSV en Fase 2
+          continue;
+        }
+
+        const key = `${plant.id}|${day.fecha}`;
+        const cached = State.storeMap.get(key);
+        if (!forceRefreshAll && cached && cached.sourceType) {
+          const cachedModMs = parseIsoMs(cached.modifiedTime);
+          const sameConsolidated = cached.sourceType === 'CONSOLIDADO_CAUCA' && cached.modifiedTime === wbMod;
+          if (sameConsolidated || (cachedModMs > wbModMs && areDayRowsIdentical(cached.galpones, day.galpones))) {
+            continue;
+          }
+          if (cachedModMs >= wbModMs && areDayRowsIdentical(cached.galpones, day.galpones)) {
+            continue;
+          }
+        }
+
+        State.storeMap.set(key, {
+          planta: plant.id,
+          fecha: day.fecha,
+          galpones: day.galpones,
+          totalPlanta: day.totalPlanta,
+          modifiedTime: wbMod,
+          fileId: wb.sheet.id,
+          sourceType: 'CONSOLIDADO_CAUCA'
+        });
+        updatedKeys.add(key);
+        updated++;
+      }
+    }
+
+    wbMetaCache[wb.sheet.id] = { modifiedTime: wbMod, monthKey: wb.monthKey };
+  }
+
+  saveConsolidatedMetaCache(wbMetaCache);
+  return { updated, updatedKeys };
+}
+
 async function cargarInicio8Dias(forceRefreshAll = false) {
   if (!ensureValidSession() || State.isFetching) return;
 
@@ -715,33 +1019,75 @@ async function cargarInicio8Dias(forceRefreshAll = false) {
 
     let downloaded = 0;
 
+    // Fase 1: Listar todos los CSVs recientes de cada planta y quedarse siempre con el más reciente por fecha
+    const rootCsvMapByPlant = new Map();
     await Promise.all(PLANTS.map(async (plant) => {
       const folderId = cleanFolderId(State.folders[plant.id]) || plant.defaultFolderId;
+      const byDate = new Map();
+      rootCsvMapByPlant.set(plant.id, byDate);
       if (!folderId) return;
 
       try {
         const q = `'${folderId}' in parents and mimeType != 'application/vnd.google-apps.folder' and trashed=false`;
-        const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,modifiedTime)&orderBy=name desc&pageSize=30&supportsAllDrives=true&includeItemsFromAllDrives=true`;
-        const res = await fetch(url, { headers: { Authorization: `Bearer ${State.accessToken}` } });
-        if (res.status === 401) throw new Error('AUTH_EXPIRED');
-        if (!res.ok) return;
-
-        const data = await res.json();
-        for (const file of (data.files || [])) {
+        const files = await driveListByQuery(q, 'nextPageToken,files(id,name,modifiedTime)');
+        for (const file of files) {
           const m = String(file.name).match(/(\d{4})(\d{2})(\d{2})\.csv$/i);
           if (!m) continue;
           const fecha = `${m[1]}-${m[2]}-${m[3]}`;
           if (!targetSet.has(fecha)) continue;
 
-          const key = `${plant.id}|${fecha}`;
-          const cached = State.storeMap.get(key);
-          const isPast = fecha < todayStr;
-          if (!forceRefreshAll && cached) {
-            if (isPast && cached.fileId === file.id) continue;
-            if (!isPast && cached.modifiedTime === (file.modifiedTime || '')) continue;
+          const prev = byDate.get(fecha);
+          if (!prev || parseIsoMs(file.modifiedTime) > parseIsoMs(prev.modifiedTime)) {
+            byDate.set(fecha, file);
           }
+        }
+      } catch (e) {
+        if (e.message === 'AUTH_EXPIRED' || e.message === 'SCOPE_UPGRADE_REQUIRED') throw e;
+        console.warn(`Error listando ${plant.name}:`, e);
+      }
+    }));
 
-          const parsed = await downloadAndParseCsv(file.id);
+    // Fase 2: Consolidados mensuales Cauca (CAUCA_YYYY_MM en Google Sheets para días < hoy)
+    let updatedKeysByCauca = new Set();
+    try {
+      const consRes = await syncConsolidatedForPast8Days(
+        rootCsvMapByPlant,
+        targetDates,
+        targetSet,
+        todayStr,
+        forceRefreshAll
+      );
+      downloaded += consRes.updated;
+      updatedKeysByCauca = consRes.updatedKeys;
+    } catch (e) {
+      if (e.message === 'AUTH_EXPIRED' || e.message === 'SCOPE_UPGRADE_REQUIRED') throw e;
+      console.warn('Aviso leyendo consolidados Cauca (usando CSVs):', e);
+    }
+
+    // Fase 3: CSVs diarios (Hoy + días pasados sin consolidar o modificados después del consolidado)
+    await Promise.all(PLANTS.map(async (plant) => {
+      const byDate = rootCsvMapByPlant.get(plant.id) || new Map();
+      for (const [fecha, file] of byDate.entries()) {
+        const key = `${plant.id}|${fecha}`;
+        if (updatedKeysByCauca.has(key)) continue;
+
+        const cached = State.storeMap.get(key);
+        const isPast = fecha < todayStr;
+        const fileModMs = parseIsoMs(file.modifiedTime);
+
+        if (!forceRefreshAll && cached && cached.sourceType) {
+          if (!isPast && cached.modifiedTime === (file.modifiedTime || '')) continue;
+          if (isPast) {
+            const localModMs = parseIsoMs(cached.modifiedTime);
+            const csvIsNewer = fileModMs > 0 && localModMs > 0
+              ? fileModMs > localModMs
+              : (file.modifiedTime || '') > (cached.modifiedTime || '');
+            if (!csvIsNewer) continue;
+          }
+        }
+
+        try {
+          const parsed = await downloadAndParseCsv(file.id, plant);
           if (parsed) {
             State.storeMap.set(key, {
               planta: plant.id,
@@ -749,14 +1095,15 @@ async function cargarInicio8Dias(forceRefreshAll = false) {
               galpones: parsed.galpones,
               totalPlanta: parsed.totalPlanta,
               modifiedTime: file.modifiedTime || '',
-              fileId: file.id
+              fileId: file.id,
+              sourceType: 'CSV'
             });
             downloaded++;
           }
+        } catch (e) {
+          if (e.message === 'AUTH_EXPIRED' || e.message === 'SCOPE_UPGRADE_REQUIRED') throw e;
+          console.warn(`Error descargando ${plant.name} (${fecha}):`, e);
         }
-      } catch (e) {
-        if (e.message === 'AUTH_EXPIRED') throw e;
-        console.warn(`Error cargando ${plant.name}:`, e);
       }
     }));
 
@@ -770,7 +1117,7 @@ async function cargarInicio8Dias(forceRefreshAll = false) {
     setSyncVisual('ready', `Hoy (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`);
 
     if (downloaded > 0) {
-      showToast(`Cauca cargado: ${downloaded} archivo(s) recientes.`, 'success');
+      showToast(`Cauca cargado: ${downloaded} archivo(s)/registro(s) actualizados.`, 'success');
     }
   } catch (err) {
     handleDriveError(err);
@@ -801,20 +1148,23 @@ async function refrescarSoloHoy(manual = false) {
 
       try {
         const q = `'${folderId}' in parents and name contains '${ymd}.csv' and trashed=false`;
-        const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,modifiedTime)&pageSize=3&supportsAllDrives=true&includeItemsFromAllDrives=true`;
-        const res = await fetch(url, { headers: { Authorization: `Bearer ${State.accessToken}` } });
-        if (res.status === 401) throw new Error('AUTH_EXPIRED');
-        if (!res.ok) return;
+        const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,modifiedTime)&pageSize=10&supportsAllDrives=true&includeItemsFromAllDrives=true`;
+        const data = await googleApiFetchJson(url);
+        const candidates = data.files || [];
+        if (candidates.length === 0) return;
 
-        const data = await res.json();
-        const file = (data.files || [])[0];
-        if (!file) return;
+        let file = candidates[0];
+        for (const cand of candidates) {
+          if (parseIsoMs(cand.modifiedTime) > parseIsoMs(file.modifiedTime)) {
+            file = cand;
+          }
+        }
 
         const key = `${plant.id}|${todayStr}`;
         const existing = State.storeMap.get(key);
-        if (existing && existing.modifiedTime === (file.modifiedTime || '')) return;
+        if (existing && existing.sourceType && existing.modifiedTime === (file.modifiedTime || '')) return;
 
-        const parsed = await downloadAndParseCsv(file.id);
+        const parsed = await downloadAndParseCsv(file.id, plant);
         if (parsed) {
           State.storeMap.set(key, {
             planta: plant.id,
@@ -822,12 +1172,13 @@ async function refrescarSoloHoy(manual = false) {
             galpones: parsed.galpones,
             totalPlanta: parsed.totalPlanta,
             modifiedTime: file.modifiedTime || '',
-            fileId: file.id
+            fileId: file.id,
+            sourceType: 'CSV'
           });
           updatedCount++;
         }
       } catch (e) {
-        if (e.message === 'AUTH_EXPIRED') throw e;
+        if (e.message === 'AUTH_EXPIRED' || e.message === 'SCOPE_UPGRADE_REQUIRED') throw e;
         console.warn(`Error hoy ${plant.name}:`, e);
       }
     }));
@@ -848,12 +1199,13 @@ async function refrescarSoloHoy(manual = false) {
   }
 }
 
-async function downloadAndParseCsv(fileId) {
+async function downloadAndParseCsv(fileId, plant = null) {
   const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`, {
     headers: { Authorization: `Bearer ${State.accessToken}` }
   });
+  if (res.status === 401) throw new Error('AUTH_EXPIRED');
   if (!res.ok) return null;
-  return parseProductionCsv(await res.text());
+  return parseProductionCsv(await res.text(), plant);
 }
 
 function splitCsvLine(line) {
@@ -870,7 +1222,7 @@ function splitCsvLine(line) {
   return out;
 }
 
-function parseProductionCsv(csvText) {
+function parseProductionCsv(csvText, plant = null) {
   const clean = csvText.replace(/^\uFEFF/, '');
   const lines = clean.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (lines.length <= 1) return { galpones: [], totalPlanta: 0 };
@@ -901,6 +1253,10 @@ function parseProductionCsv(csvText) {
     }
   }
 
+  if (plant) {
+    return normalizePlantDayRows(plant, galpones);
+  }
+
   galpones.sort((a, b) => a.numeroGalpon - b.numeroGalpon);
   if (totalPlanta === null) totalPlanta = galpones.reduce((s, g) => s + g.totalProduccion, 0);
   return { galpones, totalPlanta };
@@ -915,7 +1271,11 @@ function ensureValidSession() {
 }
 
 function handleDriveError(err) {
-  if (err.message === 'AUTH_EXPIRED') {
+  if (err.message === 'SCOPE_UPGRADE_REQUIRED') {
+    localStorage.removeItem(CONFIG.STORAGE_KEYS.SCOPE_VERSION);
+    logoutGoogle();
+    showToast('Inicia sesión de nuevo para autorizar lectura de Google Sheets (una sola vez).', 'info');
+  } else if (err.message === 'AUTH_EXPIRED') {
     logoutGoogle();
     showToast('Sesión expirada. Entra nuevamente.', 'error');
   } else {
