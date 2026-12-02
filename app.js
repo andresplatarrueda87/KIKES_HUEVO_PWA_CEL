@@ -1894,6 +1894,7 @@ function renderWeekView(targetDates, todayStr, visiblePlants, labelScope, option
         borderRadius: 4,
         maxBarThickness: 28
       }));
+      State.chart.options.scales.y.grace = (labels.length > 0 && labels.length <= MAX_BARS_FOR_VALUE_LABELS) ? '12%' : 0;
       State.chart.update();
     }
   }
@@ -1978,10 +1979,89 @@ function formatFriendlyDate(dateStr) {
   return `${dias[d.getDay()]} ${dateStr}`;
 }
 
+const MAX_BARS_FOR_VALUE_LABELS = 15;
+
+function formatChartBarValue(val) {
+  const n = Number(val || 0);
+  if (n >= 999500) return `${(n / 1000000).toFixed(2)} M`;
+  if (n >= 100000) return `${Math.round(n / 1000)} k`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)} k`;
+  return `${Math.round(n)}`;
+}
+
+const barValueLabelsPlugin = {
+  id: 'barValueLabels',
+  afterDatasetsDraw(chart) {
+    const labels = chart.data?.labels;
+    const labelCount = Array.isArray(labels) ? labels.length : 0;
+    if (labelCount === 0 || labelCount > MAX_BARS_FOR_VALUE_LABELS) return;
+
+    const { ctx, chartArea } = chart;
+    if (!chartArea) return;
+
+    const datasets = chart.data?.datasets || [];
+    const fontFamily = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+    ctx.save();
+    ctx.textAlign = 'center';
+
+    for (let i = 0; i < labelCount; i++) {
+      let total = 0;
+      let topMostY = Infinity;
+      let centerX = null;
+      const segments = [];
+
+      for (let dsIdx = 0; dsIdx < datasets.length; dsIdx++) {
+        if (!chart.isDatasetVisible(dsIdx)) continue;
+        const meta = chart.getDatasetMeta(dsIdx);
+        if (!meta || meta.hidden) continue;
+
+        const raw = datasets[dsIdx].data?.[i];
+        const val = Number(raw || 0);
+        if (raw === null || raw === undefined || val <= 0) continue;
+
+        const bar = meta.data?.[i];
+        if (!bar || bar.skip) continue;
+
+        total += val;
+        if (bar.y < topMostY) topMostY = bar.y;
+        if (centerX === null) centerX = bar.x;
+
+        const segH = Math.abs((bar.base ?? bar.y) - bar.y);
+        segments.push({ plantId: datasets[dsIdx]._plantId, val, bar, segH });
+      }
+
+      if (total <= 0 || centerX === null || !Number.isFinite(topMostY)) continue;
+
+      if (segments.length > 1) {
+        for (const seg of segments) {
+          const segW = Math.abs(seg.bar.width || 0);
+          if (seg.segH < 18 || segW < 34) continue;
+
+          const midY = (seg.bar.y + (seg.bar.base ?? seg.bar.y)) / 2;
+          ctx.font = `700 8.5px ${fontFamily}`;
+          ctx.fillStyle = seg.plantId === 'ALKA2' ? '#0f172a' : '#ffffff';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(formatChartBarValue(seg.val), seg.bar.x, midY);
+        }
+      }
+
+      ctx.font = `800 9.5px ${fontFamily}`;
+      ctx.fillStyle = '#0f172a';
+      ctx.textBaseline = 'bottom';
+      const totalY = Math.max(chartArea.top + 11, topMostY - 4);
+      ctx.fillText(formatChartBarValue(total), centerX, totalY);
+    }
+
+    ctx.restore();
+  }
+};
+
 function initChart() {
   const ctx = document.getElementById('chart7Dias').getContext('2d');
   State.chart = new Chart(ctx, {
     type: 'bar',
+    plugins: [barValueLabelsPlugin],
     data: { labels: [], datasets: [] },
     options: {
       responsive: true,
@@ -2014,6 +2094,7 @@ function initChart() {
         y: {
           stacked: true,
           beginAtZero: true,
+          grace: '12%',
           ticks: { font: { size: 10 }, callback: (v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : v) }
         }
       }
