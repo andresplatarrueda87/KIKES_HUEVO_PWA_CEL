@@ -1660,7 +1660,7 @@ function updateHeroMetricsUi(todayStr, scope, totalHoy, totalAlka1, totalAlka2, 
 /**
  * Construye las tarjetas y el resumen (total y fuente) para una sección de producción (PX1/PX2/PX3/Palmas).
  */
-function buildPlantSectionRender(plant, section, byNum, totalPlanta, recentCutoff) {
+function buildPlantSectionRender(plant, section, byNum, recentCutoff) {
   const cards = [];
   let sectionTotal = 0;
   let sectionDiff = 0;
@@ -1686,11 +1686,11 @@ function buildPlantSectionRender(plant, section, byNum, totalPlanta, recentCutof
       latestUpdatedAt = pickLatestIso(latestUpdatedAt, g.updatedAt);
     }
 
-    const pct = totalPlanta > 0 ? ((val / totalPlanta) * 100).toFixed(1) : '0.0';
     const recentTs = State.recentMqttChanges.get(`${plant.id}|${n}`) || 0;
     const isFlash = gSrc === 'MQTT' && recentTs > recentCutoff;
-    const gTimeStr = g?.updatedAt
-      ? new Date(g.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    const tsMs = g?.updatedAt ? new Date(g.updatedAt).getTime() : NaN;
+    const gTimeStr = Number.isFinite(tsMs) && tsMs > 0
+      ? new Date(tsMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       : '';
     const gFreshness = getTimestampFreshnessMeta(g?.updatedAt || null, nowMs, true);
 
@@ -1698,12 +1698,23 @@ function buildPlantSectionRender(plant, section, byNum, totalPlanta, recentCutof
     const tagHtml = hasDiff
       ? `<span class="mgalpon-tag tag-mqtt">+${g.diffVsDrive.toLocaleString()}</span>`
       : '';
-    let footerTxt = `${pct}% de ${plant.name}`;
+
+    let srcLabel = 'Sin dato';
+    let metaCls = 'is-none-txt';
     if (gSrc === 'MQTT') {
-      footerTxt = `${pct}% · MQTT ${gTimeStr}`;
+      srcLabel = 'MQTT';
+      metaCls = 'is-mqtt-txt';
     } else if (gSrc === 'DRIVE') {
-      footerTxt = `${pct}% · Archivo${gTimeStr ? ' ' + gTimeStr : ''}`;
+      srcLabel = 'Archivo';
+      metaCls = 'is-drive-txt';
     }
+
+    const metaHtml = `
+      <div class="mgalpon-meta ${metaCls}">
+        ${gTimeStr ? `<span class="mgalpon-meta-time">${escapeHtml(gTimeStr)}</span>` : ''}
+        <span class="mgalpon-meta-src">${escapeHtml(srcLabel)}</span>
+      </div>
+    `;
 
     cards.push(`
       <div class="mgalpon-card p-${plant.id} ${val === 0 ? 'zero' : ''} ${gSrc === 'MQTT' ? 'is-mqtt' : ''} ${isFlash ? 'mqtt-flash' : ''}" data-galpon-key="${plant.id}|${n}">
@@ -1714,8 +1725,10 @@ function buildPlantSectionRender(plant, section, byNum, totalPlanta, recentCutof
           </span>
           ${tagHtml}
         </div>
-        <div class="mgalpon-val">${val.toLocaleString()}</div>
-        <div class="mgalpon-pct ${gSrc === 'MQTT' ? 'is-mqtt-txt' : ''}">${escapeHtml(footerTxt)}</div>
+        <div class="mgalpon-main-row">
+          <div class="mgalpon-val">${val.toLocaleString()}</div>
+          ${metaHtml}
+        </div>
       </div>
     `);
   }
@@ -1777,7 +1790,7 @@ function renderAll(options = {}) {
 
     const renderedSections = sections.map((sec) => ({
       sec,
-      rendered: buildPlantSectionRender(plant, sec, byNum, totalP, recentCutoff)
+      rendered: buildPlantSectionRender(plant, sec, byNum, recentCutoff)
     }));
     const totalDiffP = renderedSections.reduce((s, item) => s + item.rendered.diff, 0);
 
